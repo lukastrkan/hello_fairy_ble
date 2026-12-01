@@ -28,6 +28,11 @@
             "preset": {
                 "name": "Preset"
             }
+        },
+        "select": {
+            "custom_design": {
+                "name": "Custom design"
+            }
         }
     }
 }

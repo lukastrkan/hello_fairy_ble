@@ -14,8 +14,26 @@ import {
   transformRegion,
 } from "./design-tools.js?v=2.1.0";
 import { estimateMovement } from "./movement-preview.js?v=2.1.0";
+import { decodeGifFrames } from "./gif-decoder.js?v=2.1.0";
 const VERSION = "2.1.0";
 const OFF = 254;
+const BAYER2 = [
+  [0.0, 0.5],
+  [0.75, 0.25],
+];
+const DEFAULT_IMAGE_OPTIONS = () => ({
+  mode: "photo",
+  resample: "smooth",
+  dark: 35,
+  highlight: 78,
+  white: 15,
+  dither: false,
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  frameA: 0,
+  frameB: 1,
+});
 const DEFAULT_CURTAINS = [];
 const esc = (s) =>
   String(s).replace(
@@ -47,7 +65,14 @@ export function normalizeConfig(config) {
   };
 }
 
-export function rgbToPixel(r, g, b, a = 255) {
+export function rgbToPixel(
+  r,
+  g,
+  b,
+  a = 255,
+  darkThreshold = 0.05,
+  whiteThreshold = 0.1,
+) {
   // Composite transparency onto black, then mirror pixel_protocol.py's thresholds.
   r = ((r / 255) * a) / 255;
   g = ((g / 255) * a) / 255;
@@ -55,8 +80,8 @@ export function rgbToPixel(r, g, b, a = 255) {
   const hi = Math.max(r, g, b),
     lo = Math.min(r, g, b),
     d = hi - lo;
-  if (hi <= 0.05) return OFF;
-  if (d / hi <= 0.1) return 255;
+  if (hi <= darkThreshold) return OFF;
+  if (d / hi <= whiteThreshold) return 255;
   let hue =
     hi === r ? ((g - b) / d) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4;
   hue = (hue * 60 + 360) % 360;
@@ -65,6 +90,95 @@ export function rgbToPixel(r, g, b, a = 255) {
     base = Math.floor(h),
     frac = h - base;
   return Math.min(180, frac === 0.5 ? base + (base % 2) : Math.round(h));
+}
+
+export function quantizeImageData(rgba, width, height, options = {}) {
+  const mode = options.mode === "vivid" ? "vivid" : "photo";
+  const dark =
+    (options.dark ?? (mode === "photo" ? 35 : 5)) / 100;
+  const highlight = (options.highlight ?? 78) / 100;
+  const white =
+    (options.white ?? (mode === "photo" ? 15 : 10)) / 100;
+  const dither = Boolean(options.dither);
+  const count = width * height;
+  if (mode === "vivid" && !dither) {
+    return Array.from({ length: count }, (_, i) =>
+      rgbToPixel(
+        rgba[i * 4],
+        rgba[i * 4 + 1],
+        rgba[i * 4 + 2],
+        rgba[i * 4 + 3],
+        dark,
+        white,
+      ),
+    );
+  }
+  const hsv = new Array(count);
+  let lo = 1;
+  let hi = 0;
+  let visibleCount = 0;
+  for (let i = 0; i < count; i++) {
+    const a = rgba[i * 4 + 3] / 255;
+    const r = (rgba[i * 4] / 255) * a;
+    const g = (rgba[i * 4 + 1] / 255) * a;
+    const b = (rgba[i * 4 + 2] / 255) * a;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const d = max - min;
+    const s = max > 0 ? d / max : 0;
+    let hue = 0;
+    if (d > 0) {
+      hue =
+        max === r
+          ? ((g - b) / d) % 6
+          : max === g
+            ? (b - r) / d + 2
+            : (r - g) / d + 4;
+      hue = (hue * 60 + 360) % 360;
+    }
+    hsv[i] = [hue, s, max];
+    if (a > 0.05 && max > 0.05) {
+      if (max < lo) lo = max;
+      if (max > hi) hi = max;
+      visibleCount++;
+    }
+  }
+  const span = visibleCount ? hi - lo : 0;
+  const useStretch = mode === "photo" && span >= 0.15;
+  const result = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const [hue, s, v] = hsv[i];
+    if (v <= 0.05) {
+      result[i] = OFF;
+      continue;
+    }
+    let nv = useStretch ? (v - lo) / span : v;
+    if (dither) {
+      const x = i % width;
+      const y = Math.floor(i / width);
+      nv = Math.max(
+        0,
+        Math.min(1, nv + (BAYER2[y & 1][x & 1] - 0.375) * 0.25),
+      );
+    }
+    if (nv <= dark && (mode === "vivid" || v < 0.85)) {
+      result[i] = OFF;
+    } else if (
+      s <= white ||
+      (mode === "photo" && highlight < 1 && nv >= highlight && s <= 0.62)
+    ) {
+      result[i] = 255;
+    } else {
+      const h = hue / 2;
+      const base = Math.floor(h);
+      const frac = h - base;
+      result[i] = Math.min(
+        180,
+        frac === 0.5 ? base + (base % 2) : Math.round(h),
+      );
+    }
+  }
+  return result;
 }
 
 export function pixelCss(p) {
@@ -115,6 +229,7 @@ const CSS = `
   @container(max-width:380px){.panel{grid-template-columns:1fr}.badge{display:none}}
   .design-tools{grid-column:1/-1;border-top:1px solid var(--edge);padding-top:14px}.design-tools select{width:100%}.design-tools input[type=range]{display:block;width:100%;min-height:44px;margin:0 0 8px}.design-tools output{float:right;color:var(--muted)}.tools button[aria-pressed=true],.frame-tabs button[aria-pressed=true]{border:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface))}.frame-tabs{display:flex;gap:8px;margin:12px 0}.frame-tabs button{flex:1;display:grid;justify-items:center;gap:6px}.mini{display:block;width:64px;height:48px;min-width:0!important;max-width:100%;object-fit:contain;border-radius:3px;image-rendering:pixelated;touch-action:auto}.pattern-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0}.pattern-grid button{display:grid;justify-items:center;gap:6px;padding:8px;font-size:12px}.pattern-grid .mini{width:48px;height:48px}@container(max-width:650px){.pattern-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
   .creative .coords{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.creative input:not([type=checkbox]),.creative textarea,.creative select{max-width:100%;width:100%;min-height:44px;padding:8px;border:1px solid var(--edge);border-radius:8px;background:var(--surface)}.creative textarea{resize:vertical}.creative .check{display:flex;align-items:center;gap:8px;min-height:44px}.creative label{font-size:12px}.creative .coords label{min-width:0}.creative h3{font-size:13px;margin:12px 0 6px}
+  .img-adjust{margin-top:10px;padding:10px;border:1px solid var(--edge);border-radius:10px;background:color-mix(in srgb,var(--accent) 3%,var(--surface))}.img-adjust label{display:block;font-size:12px;margin-top:8px}.img-adjust label:first-child{margin-top:0}.img-adjust select,.img-adjust input[type=range]{display:block;width:100%;max-width:100%;min-width:0;min-height:36px;margin-top:4px}.img-adjust output{float:right;color:var(--muted)}.img-adjust .check{display:flex;align-items:center;gap:8px;min-height:36px;margin-top:6px}.img-adjust .gif-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.img-adjust .gif-row label{margin-top:0;min-width:0}.img-adjust .reset-btn{width:100%;margin-top:10px;min-height:36px;font-size:12px}
   @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
   .preview .canvas-note p{color:#b8c6d8}.preview .tools button{background:#20324b;border-color:#72849d;color:#f1f5fb}.preview .tools button:disabled{background:#18283e;color:#a8b5c8;opacity:.65}
 `;
@@ -137,6 +252,8 @@ export class HelloFairyCurtainStudio extends HTMLElement {
     this._animationFrames = [null, null];
     this._cursor = { x: 0, y: 0 };
     this._loadGeneration = 0;
+    this._gifFrames = null;
+    this._imageOptions = DEFAULT_IMAGE_OPTIONS();
   }
   setConfig(raw) {
     this._stopMovementPreview();
@@ -159,7 +276,10 @@ export class HelloFairyCurtainStudio extends HTMLElement {
       this._pixels = Array(this._width * 20).fill(OFF);
       this._undo = [];
       this._redo = [];
+      this._image?.close?.();
       this._image = null;
+      this._gifFrames = null;
+      this._imageOptions = DEFAULT_IMAGE_OPTIONS();
       this._loadGeneration++;
       this._loading = false;
     }
@@ -219,7 +339,7 @@ export class HelloFairyCurtainStudio extends HTMLElement {
       <div class="canvas-note"><strong>ESTIMATED LOCAL PREVIEW</strong><p>Simulation only: no light commands or pixel readback. Speed and brightness are illustrative; device timing, wrapping and direction may differ. Each curtain moves separately.</p><div class="tools"><button id="preview-play">Play preview</button><button id="preview-stop" disabled>Stop preview</button></div><p id="preview-state" role="status">Stopped. Nothing starts automatically.</p><div id="motion-output" hidden style="display:none"><canvas id="motion-preview" aria-label="Estimated movement simulation"></canvas></div></div><div class="canvas-note" id="position">Click or drag to paint. Keyboard: arrows + Space; Delete to erase.</div></section>
       <section class="panel"><div class="section workflow-head">        <span class="label">Design type</span><div class="tools"><button id="mode-picture" aria-pressed="true">Picture</button><button id="mode-animation" aria-pressed="false">Animation</button></div>
         <div id="animation" hidden><p class="info">Edit each picture below. Your changes are saved automatically as you switch between them.</p><div class="frame-tabs"><button id="show-a"><canvas class="mini" id="thumb-a"></canvas>First picture</button><button id="show-b"><canvas class="mini" id="thumb-b"></canvas>Second picture</button></div><p class="info" id="animation-state"></p><button id="animation-test">Use pink/green example</button><span hidden><button id="frame-a">Save current as A</button><button id="frame-b">Save current as B</button><button id="send-animation">Upload animation</button></span></div>
-</div>      <details id="patterns" open><summary>Ready-made patterns</summary><div class="pattern-grid">${PATTERNS.map(([id, name]) => `<button data-pattern="${id}"><canvas class="mini" data-pattern-preview="${id}"></canvas>${name}</button>`).join("")}</div><p class="info">Choose a pattern to edit it. Nothing is sent until you press Send design.</p></details><div class="section"><span class="label">Choose a picture</span><button class="drop" id="choose"><strong>＋ Choose image</strong><small>or drop it here · PNG, JPG, WebP</small></button><input class="hidden" id="image-file" type="file" accept="image/png,image/jpeg,image/webp"><div id="filename" class="file-name">Images stay in your browser.</div><div class="fit-row"><label for="fit" class="small">Image fit</label><select id="fit"><option value="contain">Fit whole image</option><option value="cover">Fill canvas / crop</option></select></div></div>
+</div>      <details id="patterns" open><summary>Ready-made patterns</summary><div class="pattern-grid">${PATTERNS.map(([id, name]) => `<button data-pattern="${id}"><canvas class="mini" data-pattern-preview="${id}"></canvas>${name}</button>`).join("")}</div><p class="info">Choose a pattern to edit it. Nothing is sent until you press Send design.</p></details><div class="section"><span class="label">Choose a picture or GIF</span><button class="drop" id="choose"><strong>＋ Choose image or GIF</strong><small>or drop it here · PNG, JPG, WebP, GIF, BMP</small></button><input class="hidden" id="image-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"><div id="filename" class="file-name">Images stay in your browser. Animated GIFs load as two-picture animations.</div><div class="fit-row"><label for="fit" class="small">Image fit</label><select id="fit"><option value="contain">Fit whole image</option><option value="cover">Fill canvas / crop</option><option value="stretch">Stretch to fit</option></select></div><div id="image-adjust" class="img-adjust" hidden><label for="image-mode">Color mode<select id="image-mode"><option value="photo">Photo / Emote (auto-contrast)</option><option value="vivid">Vivid / Graphic (classic)</option></select></label><label for="image-resample">Sampling<select id="image-resample"><option value="smooth">Smooth (photos &amp; logos)</option><option value="pixel">Pixel art (crisp)</option></select></label><label for="image-dark">Shadow / LED-off cutoff <output id="image-dark-value">35%</output><input id="image-dark" type="range" min="0" max="85" step="1" value="35"></label><label id="image-highlight-wrap" for="image-highlight">Highlight → white <output id="image-highlight-value">78%</output><input id="image-highlight" type="range" min="50" max="100" step="1" value="78"></label><label for="image-white">White threshold <output id="image-white-value">15%</output><input id="image-white" type="range" min="0" max="100" step="1" value="15"></label><label class="check"><input id="image-dither" type="checkbox">Dither shading</label><label for="image-zoom">Zoom <output id="image-zoom-value">1.0×</output><input id="image-zoom" type="range" min="1" max="4" step="0.1" value="1"></label><label for="image-pan-x">Pan left / right <output id="image-pan-x-value">0%</output><input id="image-pan-x" type="range" min="-100" max="100" step="5" value="0"></label><label for="image-pan-y">Pan up / down <output id="image-pan-y-value">0%</output><input id="image-pan-y" type="range" min="-100" max="100" step="5" value="0"></label><div id="gif-frames" class="gif-row" hidden><label for="gif-frame-a">GIF first frame<select id="gif-frame-a"></select></label><label for="gif-frame-b">GIF second frame<select id="gif-frame-b"></select></label></div><button id="image-reset" class="reset-btn">Reset image adjustments</button></div></div>
       <div class="section"><span class="label">Draw &amp; edit</span><div class="palette">${colors.map(([name, p]) => `<button class="swatch" data-color="${p}" aria-label="${name}" title="${name}" aria-pressed="${p === this._brush}" style="--swatch:${pixelCss(p)}">${p === OFF ? "⌫" : ""}</button>`).join("")}</div><div class="color-row"><input id="color" type="color" value="#ff0000" aria-label="Choose custom brush color"><span id="brush-label">Brush: red</span></div><div class="tools" style="margin-top:10px"><button id="undo">Undo</button><button id="redo">Redo</button></div></div>
       <details class="creative design-tools" id="creative-tools"><summary>Text, palettes, regions &amp; symmetry</summary>
       <p class="info">Edits affect only the current picture in this browser. Every edit is undoable; nothing is sent automatically.</p>
@@ -281,7 +401,73 @@ export class HelloFairyCurtainStudio extends HTMLElement {
       if (f) this._loadImage(f);
     };
     $("fit").onchange = () => {
-      if (this._image && !this._busy && !this._loading) this._resample();
+      if ((this._image || this._gifFrames) && !this._busy && !this._loading)
+        this._resample();
+    };
+    const updateImageOption = () => {
+      if ((this._image || this._gifFrames) && !this._busy && !this._loading) {
+        this._syncImageAdjustControls();
+        this._resample();
+      }
+    };
+    $("image-mode").onchange = (e) => {
+      const mode = e.target.value === "vivid" ? "vivid" : "photo";
+      this._imageOptions.mode = mode;
+      this._imageOptions.dark = mode === "photo" ? 35 : 5;
+      this._imageOptions.white = mode === "photo" ? 15 : 10;
+      updateImageOption();
+    };
+    $("image-resample").onchange = (e) => {
+      this._imageOptions.resample =
+        e.target.value === "pixel" ? "pixel" : "smooth";
+      updateImageOption();
+    };
+    $("image-dark").oninput = (e) => {
+      this._imageOptions.dark = Number(e.target.value);
+      updateImageOption();
+    };
+    $("image-highlight").oninput = (e) => {
+      this._imageOptions.highlight = Number(e.target.value);
+      updateImageOption();
+    };
+    $("image-white").oninput = (e) => {
+      this._imageOptions.white = Number(e.target.value);
+      updateImageOption();
+    };
+    $("image-dither").onchange = (e) => {
+      this._imageOptions.dither = e.target.checked;
+      updateImageOption();
+    };
+    $("image-zoom").oninput = (e) => {
+      this._imageOptions.zoom = Number(e.target.value);
+      updateImageOption();
+    };
+    $("image-pan-x").oninput = (e) => {
+      this._imageOptions.panX = Number(e.target.value);
+      updateImageOption();
+    };
+    $("image-pan-y").oninput = (e) => {
+      this._imageOptions.panY = Number(e.target.value);
+      updateImageOption();
+    };
+    $("gif-frame-a").onchange = (e) => {
+      this._imageOptions.frameA = Number(e.target.value);
+      updateImageOption();
+    };
+    $("gif-frame-b").onchange = (e) => {
+      this._imageOptions.frameB = Number(e.target.value);
+      updateImageOption();
+    };
+    $("image-reset").onclick = () => {
+      const prevA = this._imageOptions.frameA;
+      const prevB = this._imageOptions.frameB;
+      this._imageOptions = DEFAULT_IMAGE_OPTIONS();
+      if (this._gifFrames) {
+        this._imageOptions.frameA = prevA;
+        this._imageOptions.frameB = prevB;
+      }
+      $("fit").value = "contain";
+      updateImageOption();
     };
     for (const b of this.shadowRoot.querySelectorAll("[data-color]"))
       b.onclick = () => this._selectBrush(Number(b.dataset.color), b.title);
@@ -858,10 +1044,60 @@ export class HelloFairyCurtainStudio extends HTMLElement {
         "error",
       );
   }
+  _syncImageAdjustControls() {
+    const $ = this._$;
+    if (!$ || !$("image-adjust")) return;
+    const hasSource = Boolean(this._image || this._gifFrames);
+    $("image-adjust").hidden = !hasSource;
+    const o = this._imageOptions;
+    $("image-mode").value = o.mode;
+    $("image-resample").value = o.resample;
+    $("image-dark").value = o.dark;
+    $("image-dark-value").textContent = `${o.dark}%`;
+    $("image-highlight").value = o.highlight;
+    $("image-highlight-value").textContent =
+      o.highlight >= 100 ? "Off" : `${o.highlight}%`;
+    $("image-highlight-wrap").hidden = o.mode !== "photo";
+    $("image-white").value = o.white;
+    $("image-white-value").textContent = `${o.white}%`;
+    $("image-dither").checked = o.dither;
+    $("image-zoom").value = o.zoom;
+    $("image-zoom-value").textContent = `${o.zoom.toFixed(1)}×`;
+    $("image-pan-x").value = o.panX;
+    $("image-pan-x-value").textContent = `${o.panX}%`;
+    $("image-pan-y").value = o.panY;
+    $("image-pan-y-value").textContent = `${o.panY}%`;
+    const animatedGif = Boolean(this._gifFrames?.frames?.length >= 2);
+    $("gif-frames").hidden = !animatedGif;
+    if (animatedGif) {
+      $("gif-frame-a").value = String(o.frameA);
+      $("gif-frame-b").value = String(o.frameB);
+    }
+  }
+  _rgbaToCanvas(rgba, width, height) {
+    const c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    const ctx = c.getContext("2d");
+    ctx.putImageData(new ImageData(rgba, width, height), 0, 0);
+    return c;
+  }
   async _loadImage(file) {
     if (this._busy || this._loading) return;
-    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-      this._message("Choose a PNG, JPG or WebP image.", "error");
+    const name = String(file.name || "").toLowerCase();
+    const isGif = file.type === "image/gif" || name.endsWith(".gif");
+    const allowed = [
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+      "image/bmp",
+    ];
+    if (
+      !allowed.includes(file.type) &&
+      !/\.(png|jpe?g|webp|gif|bmp)$/.test(name)
+    ) {
+      this._message("Choose a PNG, JPG, WebP, GIF or BMP image.", "error");
       return;
     }
     if (file.size > 15 * 1024 * 1024) {
@@ -871,53 +1107,139 @@ export class HelloFairyCurtainStudio extends HTMLElement {
     this._loading = true;
     const generation = ++this._loadGeneration;
     this._updateButtons();
-    this._message("Opening image…");
+    this._message(isGif ? "Opening GIF…" : "Opening image…");
     let bitmap;
     try {
+      if (isGif) {
+        const decoded = decodeGifFrames(await file.arrayBuffer());
+        if (generation !== this._loadGeneration) return;
+        this._image?.close?.();
+        this._image = null;
+        if (decoded.frames.length >= 2) {
+          this._gifFrames = {
+            width: decoded.width,
+            height: decoded.height,
+            frames: decoded.frames.map((rgba) =>
+              this._rgbaToCanvas(rgba, decoded.width, decoded.height),
+            ),
+          };
+          const count = this._gifFrames.frames.length;
+          this._imageOptions.frameA = 0;
+          this._imageOptions.frameB = Math.floor(count / 2);
+          const optsHtml = Array.from(
+            { length: count },
+            (_, i) => `<option value="${i}">Frame ${i + 1}</option>`,
+          ).join("");
+          this._$("gif-frame-a").innerHTML = optsHtml;
+          this._$("gif-frame-b").innerHTML = optsHtml;
+          this._$("filename").textContent = `${file.name} (${count} frames)`;
+          this._loading = false;
+          if (this._designKind !== "animation") {
+            this._finishStroke();
+            this._commitDesign();
+            this._designKind = "animation";
+            this._activeFrame = 0;
+            this._animationFrames = [
+              Array(this._width * 20).fill(OFF),
+              Array(this._width * 20).fill(OFF),
+            ];
+            this._undo = [];
+            this._redo = [];
+          }
+          this._syncImageAdjustControls();
+          this._resample();
+          this._message(
+            `Animated GIF loaded (${count} frames). Using frames ${this._imageOptions.frameA + 1} & ${this._imageOptions.frameB + 1}. Adjust contrast or frames, then save or send.`,
+          );
+          return;
+        }
+        this._gifFrames = null;
+        this._image = this._rgbaToCanvas(
+          decoded.frames[0],
+          decoded.width,
+          decoded.height,
+        );
+        this._$("filename").textContent = file.name;
+        this._loading = false;
+        this._syncImageAdjustControls();
+        this._resample();
+        return;
+      }
       bitmap = await createImageBitmap(file);
       if (bitmap.width * bitmap.height > 32_000_000)
         throw new Error("Choose an image below 32 megapixels.");
       if (generation !== this._loadGeneration) return;
-      if (this._image) this._image.close();
+      this._image?.close?.();
       this._image = bitmap;
+      this._gifFrames = null;
       bitmap = null;
       this._$("filename").textContent = file.name;
       this._loading = false;
+      this._syncImageAdjustControls();
       this._resample();
     } catch (e) {
       if (generation === this._loadGeneration)
         this._message(`Image could not be opened: ${e.message}`, "error");
     } finally {
-      bitmap?.close();
+      bitmap?.close?.();
       if (generation === this._loadGeneration) {
         this._loading = false;
         this._updateButtons();
       }
     }
   }
-  _resample() {
-    if (!this._image) return;
-    this._edit(() => {
-      const c = document.createElement("canvas");
-      c.width = this._width;
-      c.height = 20;
-      const ctx = c.getContext("2d", { willReadFrequently: true });
-      ctx.fillStyle = "#000";
-      ctx.fillRect(0, 0, c.width, c.height);
+  _renderSourceToPixels(source) {
+    const c = document.createElement("canvas");
+    c.width = this._width;
+    c.height = 20;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, c.width, c.height);
+    const o = this._imageOptions;
+    ctx.imageSmoothingEnabled = o.resample !== "pixel";
+    const fit = this._$("fit").value;
+    let baseW, baseH;
+    if (fit === "stretch") {
+      baseW = c.width;
+      baseH = c.height;
+    } else {
       const ratio =
-        this._$("fit").value === "cover"
-          ? Math.max(c.width / this._image.width, c.height / this._image.height)
-          : Math.min(
-              c.width / this._image.width,
-              c.height / this._image.height,
-            );
-      const w = this._image.width * ratio,
-        h = this._image.height * ratio;
-      ctx.drawImage(this._image, (c.width - w) / 2, (20 - h) / 2, w, h);
-      const data = ctx.getImageData(0, 0, c.width, 20).data;
-      this._pixels = Array.from({ length: c.width * 20 }, (_, i) =>
-        rgbToPixel(...data.slice(i * 4, i * 4 + 4)),
-      );
+        fit === "cover"
+          ? Math.max(c.width / source.width, c.height / source.height)
+          : Math.min(c.width / source.width, c.height / source.height);
+      baseW = source.width * ratio;
+      baseH = source.height * ratio;
+    }
+    const drawW = baseW * o.zoom;
+    const drawH = baseH * o.zoom;
+    const panX = (o.panX / 100) * (Math.max(drawW, c.width) / 2);
+    const panY = (o.panY / 100) * (Math.max(drawH, c.height) / 2);
+    const dx = (c.width - drawW) / 2 + panX;
+    const dy = (c.height - drawH) / 2 + panY;
+    ctx.drawImage(source, dx, dy, drawW, drawH);
+    const data = ctx.getImageData(0, 0, c.width, 20).data;
+    return quantizeImageData(data, c.width, 20, o);
+  }
+  _resample() {
+    if (!this._image && !this._gifFrames) return;
+    this._edit(() => {
+      if (this._gifFrames && this._designKind === "animation") {
+        const frames = this._gifFrames.frames;
+        const a = Math.min(frames.length - 1, Math.max(0, this._imageOptions.frameA));
+        const b = Math.min(frames.length - 1, Math.max(0, this._imageOptions.frameB));
+        this._animationFrames = [
+          this._renderSourceToPixels(frames[a]),
+          this._renderSourceToPixels(frames[b]),
+        ];
+        this._pixels = this._animationFrames[this._activeFrame].slice();
+      } else if (this._gifFrames) {
+        this._pixels = this._renderSourceToPixels(
+          this._gifFrames.frames[this._imageOptions.frameA] ||
+            this._gifFrames.frames[0],
+        );
+      } else {
+        this._pixels = this._renderSourceToPixels(this._image);
+      }
     });
   }
   exportDesign() {
@@ -1025,8 +1347,10 @@ export class HelloFairyCurtainStudio extends HTMLElement {
       );
       this._pixels = this._animationFrames[this._activeFrame].slice();
     } else this._pixels = (this._pictureDraft || this._pixels).slice();
-    this._image?.close();
+    this._image?.close?.();
     this._image = null;
+    this._gifFrames = null;
+    this._syncImageAdjustControls();
     this._undo = [];
     this._redo = [];
     this._draw();
@@ -1044,8 +1368,9 @@ export class HelloFairyCurtainStudio extends HTMLElement {
     this._commitDesign();
     this._activeFrame = index;
     this._pixels = this._animationFrames[index].slice();
-    this._image?.close();
+    this._image?.close?.();
     this._image = null;
+    this._syncImageAdjustControls();
     this._undo = [];
     this._redo = [];
     this._draw();
@@ -1186,8 +1511,10 @@ export class HelloFairyCurtainStudio extends HTMLElement {
   _showAnimationFrame(index) {
     if (this._busy || this._loading || !this._animationFrames[index]) return;
     this._edit(() => (this._pixels = this._animationFrames[index].slice()));
-    this._image?.close();
+    this._image?.close?.();
     this._image = null;
+    this._gifFrames = null;
+    this._syncImageAdjustControls();
     this._$("filename").textContent =
       `Editing picture ${index === 0 ? "A" : "B"}`;
   }

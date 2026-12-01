@@ -21,6 +21,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
 from .diy_controls import build_playback_commands
@@ -32,6 +33,12 @@ _LOGGER = logging.getLogger(__name__)
 MAX_DESIGNS = 50
 MAX_STEPS = 50
 MIN_SECONDS = 10
+LIBRARY_KEY: HassKey[StudioLibrary] = HassKey(f"{DOMAIN}_studio_library")
+
+
+def get_studio_library(hass: HomeAssistant) -> StudioLibrary | None:
+    """Return the loaded Studio library manager if available."""
+    return hass.data.get(LIBRARY_KEY)
 
 
 def validate_design(value: dict) -> dict:
@@ -907,6 +914,8 @@ async def async_setup_library(hass: HomeAssistant) -> StudioLibrary:
     except (ValueError, OSError, HomeAssistantError) as err:
         load_error = f"Studio library could not load: {err}"
         _LOGGER.error("%s", load_error)
+    else:
+        hass.data[LIBRARY_KEY] = library
 
     @websocket_api.websocket_command(
         {

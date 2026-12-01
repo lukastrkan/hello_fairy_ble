@@ -53,6 +53,7 @@ Once configured, your Hello Fairy lights will appear as a light entity in Home A
 - **Effects**: Choose from 14 built-in effects in the effect dropdown
 - **Preset**: There is also a separate numerical control to select any of the full range of effects by number
 - **Refresh status**: A diagnostic button entity (and `hello_fairy_ble.refresh_status` action) lets you explicitly request current device status (`AA 01 00 AB`) without startup or background polling
+- **Custom design**: A per-device `select` entity on the device detail page lets you pick any saved 20×20 Curtain Studio design or predefined image/GIF preset (`hello_fairy_ble.save_image_preset` / `hello_fairy_ble.upload_image`) directly from Home Assistant
 
 ### Available Effects
 

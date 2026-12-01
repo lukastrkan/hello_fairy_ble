@@ -349,3 +349,373 @@ refresh_status:
       example: "AA:BB:CC:DD:EE:FF"
       selector:
         text:
+
+upload_image:
+  name: Upload custom image or GIF
+  description: >-
+    Convert a custom image (PNG, JPG, WebP, BMP) or animated GIF into a 20x20
+    (or multi-curtain Nx20x20) LED frame/animation and upload it to one or more
+    Hello Fairy curtains. Optionally saves the preset to the device's Custom
+    design select list.
+  fields:
+    address:
+      name: Curtain address
+      description: Bluetooth address of one 20x20 curtain. Provide either address or addresses.
+      example: "AA:BB:CC:DD:EE:FF"
+      selector:
+        text:
+    addresses:
+      name: Curtain addresses
+      description: Ordered left-to-right Bluetooth addresses for a multi-curtain canvas.
+      example: ["AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02"]
+      selector:
+        object:
+    image_path:
+      name: Image file path
+      description: Local path to an image/GIF file in an allowed directory (allowlist_external_dirs). Provide either image_path or image_data.
+      example: "/config/www/kekw.png"
+      selector:
+        text:
+    image_data:
+      name: Base64 image data
+      description: Base64-encoded image/GIF bytes or a data:image/...;base64,... URI. Provide either image_path or image_data.
+      selector:
+        text:
+          multiline: true
+    mode:
+      name: Color conversion mode
+      description: >-
+        photo auto-stretches brightness so shadows turn LED off and highlights turn
+        white (best for faces, memes and photos); vivid maps each pixel's hue directly
+        (best for pixel art and flat icons).
+      default: photo
+      selector:
+        select:
+          options: [photo, vivid]
+    fit:
+      name: Image fit
+      description: How to fit the source image onto the 20x20 canvas.
+      default: contain
+      selector:
+        select:
+          options: [contain, cover, stretch]
+    resample:
+      name: Resampling
+      description: smooth for photos and logos; pixel (nearest-neighbor) for pixel art.
+      default: smooth
+      selector:
+        select:
+          options: [smooth, pixel]
+    dark_threshold:
+      name: Shadow / LED-off cutoff (%)
+      description: Pixels at or below this brightness percentage turn off (default 35 in photo mode, 5 in vivid mode).
+      selector:
+        number:
+          min: 0
+          max: 85
+          step: 1
+          mode: slider
+    highlight_threshold:
+      name: Highlight-to-white cutoff (%)
+      description: In photo mode, bright pixels at or above this percentage become white (set 100 to disable).
+      default: 78
+      selector:
+        number:
+          min: 50
+          max: 100
+          step: 1
+          mode: slider
+    white_threshold:
+      name: White saturation threshold (%)
+      description: Pixels with saturation at or below this percentage become white (default 15 in photo mode, 10 in vivid mode).
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          mode: slider
+    dither:
+      name: Ordered dithering
+      description: Apply subtle 2x2 Bayer luminance dithering for tonal gradients on 20x20 LEDs.
+      default: false
+      selector:
+        boolean:
+    zoom:
+      name: Zoom
+      description: Zoom factor before cropping (1.0 = fit).
+      default: 1.0
+      selector:
+        number:
+          min: 1.0
+          max: 5.0
+          step: 0.1
+    offset_x:
+      name: Horizontal pan
+      description: Shift the image horizontally (-1.0 to 1.0).
+      default: 0.0
+      selector:
+        number:
+          min: -1.0
+          max: 1.0
+          step: 0.05
+    offset_y:
+      name: Vertical pan
+      description: Shift the image vertically (-1.0 to 1.0).
+      default: 0.0
+      selector:
+        number:
+          min: -1.0
+          max: 1.0
+          step: 0.05
+    rotation:
+      name: Image rotation
+      description: Clockwise image rotation in degrees before sending.
+      default: 0
+      selector:
+        select:
+          options: ["0", "90", "180", "270"]
+    flip_h:
+      name: Flip horizontally
+      default: false
+      selector:
+        boolean:
+    flip_v:
+      name: Flip vertically
+      default: false
+      selector:
+        boolean:
+    animated:
+      name: Animated GIF handling
+      description: auto imports multi-frame GIFs as a native two-picture animation; static uses one frame.
+      default: auto
+      selector:
+        select:
+          options: [auto, static, animation]
+    frame_a:
+      name: First GIF frame index
+      description: Zero-based frame index for a static image or animation frame A.
+      selector:
+        number:
+          min: 0
+          max: 299
+          step: 1
+          mode: box
+    frame_b:
+      name: Second GIF frame index
+      description: Zero-based frame index for animation frame B.
+      selector:
+        number:
+          min: 0
+          max: 299
+          step: 1
+          mode: box
+    apply_orientation:
+      name: Apply saved installation orientation
+      description: Apply each curtain's saved Curtain Studio rotation/flip correction.
+      default: true
+      selector:
+        boolean:
+    movement:
+      name: Movement
+      description: Optional native DIY movement (still/up/down/left/right/blink/breathe/loop_* for pictures; blink/breathe for animations).
+      selector:
+        text:
+    speed:
+      name: Speed
+      default: 100
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+    brightness:
+      name: DIY brightness
+      default: 100
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+    save_as:
+      name: Save as preset name
+      description: Optional name (1–80 characters) to also save this design into Curtain Studio and the device's Custom design select entity.
+      example: "KEKW"
+      selector:
+        text:
+
+save_image_preset:
+  name: Save custom image or GIF preset
+  description: >-
+    Convert a custom image or animated GIF to 20x20 (or Nx20x20) and save it in
+    Curtain Studio's library without sending anything to the lights. Saved 20x20
+    presets immediately appear in each device's Custom design select entity.
+  fields:
+    name:
+      name: Preset name
+      description: Name shown in the device's Custom design select dropdown and Curtain Studio library (1–80 characters).
+      required: true
+      example: "KEKW"
+      selector:
+        text:
+    overwrite:
+      name: Replace existing preset with same name
+      default: true
+      selector:
+        boolean:
+    curtain_count:
+      name: Curtain count
+      description: Number of 20x20 curtains side-by-side (1 = 20x20).
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 8
+          step: 1
+          mode: box
+    favorite_addresses:
+      name: Favorite curtain addresses
+      description: Optional ordered list of curtain addresses to also create a Favorite scene button and show multi-curtain presets on the first curtain's select entity.
+      selector:
+        object:
+    image_path:
+      name: Image file path
+      description: Local path to an image/GIF file in an allowed directory. Provide either image_path or image_data.
+      example: "/config/www/kekw.png"
+      selector:
+        text:
+    image_data:
+      name: Base64 image data
+      description: Base64-encoded image/GIF bytes or a data:image/...;base64,... URI. Provide either image_path or image_data.
+      selector:
+        text:
+          multiline: true
+    mode:
+      name: Color conversion mode
+      default: photo
+      selector:
+        select:
+          options: [photo, vivid]
+    fit:
+      name: Image fit
+      default: contain
+      selector:
+        select:
+          options: [contain, cover, stretch]
+    resample:
+      name: Resampling
+      default: smooth
+      selector:
+        select:
+          options: [smooth, pixel]
+    dark_threshold:
+      name: Shadow / LED-off cutoff (%)
+      selector:
+        number:
+          min: 0
+          max: 85
+          step: 1
+          mode: slider
+    highlight_threshold:
+      name: Highlight-to-white cutoff (%)
+      default: 78
+      selector:
+        number:
+          min: 50
+          max: 100
+          step: 1
+          mode: slider
+    white_threshold:
+      name: White saturation threshold (%)
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          mode: slider
+    dither:
+      name: Ordered dithering
+      default: false
+      selector:
+        boolean:
+    zoom:
+      name: Zoom
+      default: 1.0
+      selector:
+        number:
+          min: 1.0
+          max: 5.0
+          step: 0.1
+    offset_x:
+      name: Horizontal pan
+      default: 0.0
+      selector:
+        number:
+          min: -1.0
+          max: 1.0
+          step: 0.05
+    offset_y:
+      name: Vertical pan
+      default: 0.0
+      selector:
+        number:
+          min: -1.0
+          max: 1.0
+          step: 0.05
+    rotation:
+      name: Image rotation
+      default: 0
+      selector:
+        select:
+          options: ["0", "90", "180", "270"]
+    flip_h:
+      name: Flip horizontally
+      default: false
+      selector:
+        boolean:
+    flip_v:
+      name: Flip vertically
+      default: false
+      selector:
+        boolean:
+    animated:
+      name: Animated GIF handling
+      default: auto
+      selector:
+        select:
+          options: [auto, static, animation]
+    frame_a:
+      name: First GIF frame index
+      selector:
+        number:
+          min: 0
+          max: 299
+          step: 1
+          mode: box
+    frame_b:
+      name: Second GIF frame index
+      selector:
+        number:
+          min: 0
+          max: 299
+          step: 1
+          mode: box
+    movement:
+      name: Movement
+      selector:
+        text:
+    speed:
+      name: Speed
+      default: 100
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+    brightness:
+      name: DIY brightness
+      default: 100
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1

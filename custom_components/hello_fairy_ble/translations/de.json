@@ -23,6 +23,11 @@
             "refresh_status": {
                 "name": "Status aktualisieren"
             }
+        },
+        "select": {
+            "custom_design": {
+                "name": "Eigenes Design"
+            }
         }
     }
 }

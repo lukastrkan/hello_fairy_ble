@@ -44,6 +44,12 @@ Merge adds imported copies and remaps colliding identifiers with their playlist/
 
 Below the editor, name the current design and press **Save current design**. Use **Open** to restore a design to the editor without sending it. Existing-name replacement requires confirmation. A design's width must match the selected curtain count when it is sent.
 
+Saved 20×20 designs (and multi-curtain favorites owned by a curtain) also appear automatically in each device's **Custom design** (`select`) entity on its Home Assistant device detail page, so you can predefine image or animated-GIF presets and pick them directly from dashboards, automations, or the device page.
+
+### Custom images and animated GIFs
+
+Use **Choose image or GIF** in the editor (PNG, JPG, WebP, GIF, BMP) or the `hello_fairy_ble.upload_image` / `hello_fairy_ble.save_image_preset` actions. Because the 20×20 DIY protocol carries only hue, white and off (no per-pixel dimming), **Photo / Emote (auto-contrast)** mode stretches brightness so dark shadows turn LED off and bright highlights turn white, keeping faces and emotes recognizable instead of collapsing into a single hue. Switch to **Vivid / Graphic** for flat pixel art or icons, and adjust the shadow/highlight/white sliders, zoom, pan, fit (`contain`, `cover`, `stretch`), crisp pixel sampling, or ordered dithering live in the preview. Animated GIFs automatically open in two-picture **Animation** mode with selectors for choosing the two frames.
+
 Mark a saved design as a favorite on the currently selected curtains. The favorite remembers those exact targets and their order, even if you later change the Studio selection. Studio provides recall buttons. Home Assistant also creates a **Favorite …** button entity, associated with the first saved target curtain. Add it to a dashboard or call it from an automation.
 
 Removing a favorite removes its generated button. Updating a favorite's first target creates a button associated with the new curtain; update any dashboard/automation references if needed. Existing light and preset entity identifiers are unchanged. A favorite fails clearly if one of its saved targets is no longer configured or loaded.
@@ -84,6 +90,8 @@ Existing power, brightness, colors and presets work as before. New actions are a
 | `hello_fairy_ble.show_message` | Send text/icon pages with duration and an optional `restore_design_id`. |
 | `hello_fairy_ble.start_clock` | Start occasional clock uploads on ordered addresses. |
 | `hello_fairy_ble.refresh_status` | Explicitly query device status (command `01`) for one configured address without stopping active playlists. |
+| `hello_fairy_ble.upload_image` | Convert a local image/GIF (`image_path`) or base64 (`image_data`) into a 20×20 (or `N×20×20`) frame or two-picture animation and upload it, with optional `save_as` to add it to the device's **Custom design** select entity. |
+| `hello_fairy_ble.save_image_preset` | Convert a local image/GIF or base64 into a saved 20×20 preset in Studio's library (and the device's **Custom design** select entity) without transmitting over BLE. |
 
 Expand **Use in Home Assistant automations** in Studio for playlist/design IDs. Favorite button entities can be selected directly in an automation without copying IDs. An explicit playlist ID starts that playlist without changing the shared Studio selection. `addresses` is a list, including when it contains only one curtain. Standard HA automation triggers can schedule these actions; no separate scheduler is installed.
 

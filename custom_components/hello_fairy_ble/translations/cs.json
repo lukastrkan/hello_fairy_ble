@@ -1,0 +1,38 @@
+{
+    "config": {
+        "step": {
+            "user": {
+                "title": "Nastavení Hello Fairy BLE",
+                "description": "Vyberte jedno z nalezených zařízení Hello Fairy.",
+                "data": {
+                    "address": "Zařízení"
+                }
+            },
+            "bluetooth_confirm": {
+                "title": "Nastavení zařízení Hello Fairy",
+                "description": "Nastavit světlo Hello Fairy: {name} ({address})"
+            }
+        },
+        "abort": {
+            "already_configured": "Zařízení je již nakonfigurováno",
+            "no_devices_found": "Nebyla nalezena žádná zařízení Hello Fairy"
+        }
+    },
+    "entity": {
+        "button": {
+            "refresh_status": {
+                "name": "Obnovit stav"
+            }
+        },
+        "number": {
+            "preset": {
+                "name": "Předvolba"
+            }
+        },
+        "select": {
+            "custom_design": {
+                "name": "Vlastní obrázek"
+            }
+        }
+    }
+}

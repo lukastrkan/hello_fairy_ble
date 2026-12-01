@@ -9,7 +9,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import wraps
+from functools import partial, wraps
+from pathlib import Path
 from typing import Any
 
 import homeassistant.helpers.config_validation as cv
@@ -23,6 +24,17 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from .const import DOMAIN
 from .coordinator import HelloFairyCoordinator
 from .diy_controls import build_playback_commands
+from .image_upload import (
+    MAX_IMAGE_BYTES,
+    VALID_ANIMATED_MODES,
+    VALID_COLOR_MODES,
+    VALID_FIT_MODES,
+    VALID_RESAMPLE_MODES,
+    decode_base64_image,
+    image_bytes_to_frames,
+    prepare_curtain_frames,
+)
+from .library import get_studio_library
 from .pixel_protocol import (
     MATRIX_HEIGHT,
     MATRIX_WIDTH,
@@ -38,7 +50,7 @@ _LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-PLATFORMS: list[Platform] = [Platform.LIGHT, Platform.NUMBER, Platform.BUTTON]
+PLATFORMS: list[Platform] = [Platform.LIGHT, Platform.NUMBER, Platform.BUTTON, Platform.SELECT]
 
 SERVICE_ENTER_DRAW_MODE = "enter_draw_mode"
 SERVICE_CLEAR_MATRIX = "clear_matrix"
@@ -47,6 +59,8 @@ SERVICE_SET_FRAME = "set_frame"
 SERVICE_SET_VIRTUAL_FRAME = "set_virtual_frame"
 SERVICE_TEST_PATTERN = "test_pattern"
 SERVICE_REFRESH_STATUS = "refresh_status"
+SERVICE_UPLOAD_IMAGE = "upload_image"
+SERVICE_SAVE_IMAGE_PRESET = "save_image_preset"
 
 ATTR_ADDRESS = "address"
 ATTR_ADDRESSES = "addresses"
@@ -95,6 +109,178 @@ PLAYBACK_SCHEMA = vol.Schema(
     }
 )
 TEST_PATTERN_SCHEMA = vol.Schema({vol.Required(ATTR_ADDRESS): cv.string})
+
+_IMAGE_OPTIONS_FIELDS: dict[Any, Any] = {
+    vol.Optional("image_path"): cv.string,
+    vol.Optional("image_data"): cv.string,
+    vol.Optional("mode", default="photo"): vol.In(VALID_COLOR_MODES),
+    vol.Optional("fit", default="contain"): vol.In(VALID_FIT_MODES),
+    vol.Optional("resample", default="smooth"): vol.In(VALID_RESAMPLE_MODES),
+    vol.Optional("dark_threshold"): vol.All(vol.Coerce(int), vol.Range(min=0, max=85)),
+    vol.Optional("highlight_threshold", default=78): vol.All(
+        vol.Coerce(int), vol.Range(min=50, max=100)
+    ),
+    vol.Optional("white_threshold"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+    vol.Optional("dither", default=False): cv.boolean,
+    vol.Optional("zoom", default=1.0): vol.All(vol.Coerce(float), vol.Range(min=1.0, max=5.0)),
+    vol.Optional("offset_x", default=0.0): vol.All(
+        vol.Coerce(float), vol.Range(min=-1.0, max=1.0)
+    ),
+    vol.Optional("offset_y", default=0.0): vol.All(
+        vol.Coerce(float), vol.Range(min=-1.0, max=1.0)
+    ),
+    vol.Optional("rotation", default=0): vol.All(vol.Coerce(int), vol.In((0, 90, 180, 270))),
+    vol.Optional("flip_h", default=False): cv.boolean,
+    vol.Optional("flip_v", default=False): cv.boolean,
+    vol.Optional("animated", default="auto"): vol.In(VALID_ANIMATED_MODES),
+    vol.Optional("frame_a"): vol.All(vol.Coerce(int), vol.Range(min=0)),
+    vol.Optional("frame_b"): vol.All(vol.Coerce(int), vol.Range(min=0)),
+    vol.Optional("movement"): cv.string,
+    vol.Optional("speed", default=100): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+    vol.Optional("brightness", default=100): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+}
+
+UPLOAD_IMAGE_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_ADDRESS): cv.string,
+        vol.Optional(ATTR_ADDRESSES): vol.All(cv.ensure_list, vol.Length(min=1, max=8)),
+        vol.Optional("apply_orientation", default=True): cv.boolean,
+        vol.Optional("save_as"): cv.string,
+        **_IMAGE_OPTIONS_FIELDS,
+    }
+)
+
+SAVE_IMAGE_PRESET_SCHEMA = vol.Schema(
+    {
+        vol.Required("name"): cv.string,
+        vol.Optional("overwrite", default=True): cv.boolean,
+        vol.Optional("curtain_count", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=8)),
+        vol.Optional("favorite_addresses"): vol.All(cv.ensure_list, vol.Length(min=1, max=8)),
+        **_IMAGE_OPTIONS_FIELDS,
+    }
+)
+
+
+def _read_image_file(path_str: str) -> bytes:
+    """Read a bounded image file from disk (called in HA executor)."""
+    path = Path(path_str)
+    if not path.is_file():
+        raise ValueError(f"Image file not found: {path_str}")
+    size = path.stat().st_size
+    if size <= 0:
+        raise ValueError("Image file is empty")
+    if size > MAX_IMAGE_BYTES:
+        raise ValueError("Image exceeds the 15 MB size limit")
+    return path.read_bytes()
+
+
+async def _load_service_image_bytes(hass: HomeAssistant, data: dict[str, Any]) -> bytes:
+    """Validate and load image bytes from either image_path or image_data."""
+    has_path = "image_path" in data
+    has_data = "image_data" in data
+    if has_path == has_data:
+        raise ValueError("Provide exactly one of image_path or image_data")
+    if has_path:
+        path_str = str(data["image_path"]).strip()
+        if not path_str:
+            raise ValueError("image_path must not be empty")
+        if not hass.config.is_allowed_path(path_str):
+            raise ValueError(
+                f"Access to {path_str!r} is not allowed. Add its folder to allowlist_external_dirs in Home Assistant configuration."
+            )
+        return await hass.async_add_executor_job(_read_image_file, path_str)
+    return decode_base64_image(data["image_data"])
+
+
+async def _convert_service_image(
+    hass: HomeAssistant,
+    raw_bytes: bytes,
+    curtain_count: int,
+    data: dict[str, Any],
+) -> tuple[str, list[list[int]], dict[str, Any]]:
+    """Decode and quantize image/GIF bytes in executor and validate playback settings."""
+    dark_pct = data.get("dark_threshold")
+    white_pct = data.get("white_threshold")
+    convert_fn = partial(
+        image_bytes_to_frames,
+        raw_bytes,
+        width=MATRIX_WIDTH * curtain_count,
+        height=MATRIX_HEIGHT,
+        fit=data["fit"],
+        resample=data["resample"],
+        mode=data["mode"],
+        zoom=data["zoom"],
+        offset_x=data["offset_x"],
+        offset_y=data["offset_y"],
+        dark_threshold=None if dark_pct is None else dark_pct / 100.0,
+        highlight_threshold=data["highlight_threshold"] / 100.0,
+        white_threshold=None if white_pct is None else white_pct / 100.0,
+        dither=bool(data["dither"]),
+        rotation=int(data["rotation"]),
+        flip_h=bool(data["flip_h"]),
+        flip_v=bool(data["flip_v"]),
+        animated=data["animated"],
+        frame_a=data.get("frame_a"),
+        frame_b=data.get("frame_b"),
+    )
+    kind, frames = await hass.async_add_executor_job(convert_fn)
+    default_movement = "blink" if kind == "animation" else "still"
+    movement = data.get("movement") or default_movement
+    speed = int(data["speed"])
+    brightness = int(data["brightness"])
+    build_playback_commands(kind, movement, speed, brightness)
+    settings = {"movement": movement, "speed": speed, "brightness": brightness}
+    return kind, frames, settings
+
+
+async def _save_design_to_library(
+    hass: HomeAssistant,
+    name: str,
+    curtain_count: int,
+    kind: str,
+    frames: list[list[int]],
+    settings: dict[str, Any],
+    *,
+    overwrite: bool = True,
+    favorite_addresses: list[str] | None = None,
+) -> None:
+    """Save a converted image/GIF design into Studio's persistent library."""
+    library = get_studio_library(hass)
+    if library is None:
+        raise RuntimeError("Studio library is not available")
+    clean_name = name.strip()
+    if not 1 <= len(clean_name) <= 80:
+        raise ValueError("Give the design a name of 1–80 characters")
+    existing = next((d for d in library.data["designs"] if d["name"] == clean_name), None)
+    if existing is not None and not overwrite:
+        raise ValueError(f"A saved design named {clean_name!r} already exists")
+    design_payload = {
+        "format": "hello-fairy-pattern",
+        "version": 2,
+        "width": MATRIX_WIDTH * curtain_count,
+        "height": MATRIX_HEIGHT,
+        "kind": kind,
+        "frames": frames,
+        "settings": settings,
+    }
+    save_payload: dict[str, Any] = {"name": clean_name, "design": design_payload}
+    if existing is not None:
+        save_payload["design_id"] = existing["id"]
+    snapshot = await library.command("save_design", save_payload)
+    if favorite_addresses is not None:
+        saved_record = next(
+            (d for d in snapshot["designs"] if d["name"] == clean_name),
+            None,
+        )
+        if saved_record is not None:
+            await library.command(
+                "set_favorite",
+                {
+                    "design_id": saved_record["id"],
+                    "addresses": favorite_addresses,
+                    "enabled": True,
+                },
+            )
 
 
 @dataclass
@@ -300,6 +486,109 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         coordinator = _coordinator_for_address(hass, call.data[ATTR_ADDRESS])
         await coordinator.request_status()
 
+    @_service_handler
+    async def handle_upload_image(call: ServiceCall) -> None:
+        data = dict(call.data)
+        has_single = ATTR_ADDRESS in data
+        has_multi = ATTR_ADDRESSES in data
+        if has_single == has_multi:
+            raise ValueError("Provide exactly one of address or addresses")
+        if has_single:
+            addresses = [_normalize_address(data[ATTR_ADDRESS])]
+        else:
+            addresses = [_normalize_address(a) for a in data[ATTR_ADDRESSES]]
+            if len(set(addresses)) != len(addresses):
+                raise ValueError("addresses must be unique and ordered left-to-right")
+
+        coordinators = [_coordinator_for_address(hass, a) for a in addresses]
+        save_as = data.get("save_as")
+        if save_as is not None:
+            if not isinstance(save_as, str) or not 1 <= len(save_as.strip()) <= 80:
+                raise ValueError("save_as must be 1–80 characters")
+            if get_studio_library(hass) is None:
+                raise RuntimeError("Studio library is not available")
+
+        raw_bytes = await _load_service_image_bytes(hass, data)
+        kind, frames, settings = await _convert_service_image(
+            hass, raw_bytes, len(coordinators), data
+        )
+
+        library = get_studio_library(hass)
+        orientations = library.data.get("orientations") if library is not None else None
+        per_frame_curtains = [
+            prepare_curtain_frames(
+                frame,
+                addresses,
+                orientations=orientations,
+                apply_orientation=bool(data["apply_orientation"]),
+            )
+            for frame in frames
+        ]
+
+        await _stop_playlist(hass)
+        if save_as is not None:
+            await _save_design_to_library(
+                hass,
+                save_as,
+                len(coordinators),
+                kind,
+                frames,
+                settings,
+                overwrite=True,
+                favorite_addresses=addresses if len(addresses) > 1 else None,
+            )
+
+        default_movement = "blink" if kind == "animation" else "still"
+        need_playback = (
+            settings["movement"] != default_movement
+            or settings["speed"] != 100
+            or settings["brightness"] != 100
+        )
+        for idx, coordinator in enumerate(coordinators):
+            if kind == "animation":
+                await coordinator.set_two_picture_animation(
+                    [per_frame_curtains[0][idx], per_frame_curtains[1][idx]]
+                )
+            else:
+                await coordinator.set_frame(per_frame_curtains[0][idx])
+            if need_playback:
+                await coordinator.set_diy_playback(
+                    kind,
+                    settings["movement"],
+                    settings["speed"],
+                    settings["brightness"],
+                )
+
+    @_service_handler
+    async def handle_save_image_preset(call: ServiceCall) -> None:
+        data = dict(call.data)
+        name = data["name"].strip()
+        if not 1 <= len(name) <= 80:
+            raise ValueError("Give the design a name of 1–80 characters")
+        curtain_count = int(data["curtain_count"])
+        favorite_addresses: list[str] | None = None
+        if "favorite_addresses" in data:
+            favorite_addresses = [_normalize_address(a) for a in data["favorite_addresses"]]
+            if len(favorite_addresses) != curtain_count:
+                raise ValueError("favorite_addresses length must match curtain_count")
+            if len(set(favorite_addresses)) != len(favorite_addresses):
+                raise ValueError("favorite_addresses must be unique")
+            for addr in favorite_addresses:
+                _coordinator_for_address(hass, addr)
+
+        raw_bytes = await _load_service_image_bytes(hass, data)
+        kind, frames, settings = await _convert_service_image(hass, raw_bytes, curtain_count, data)
+        await _save_design_to_library(
+            hass,
+            name,
+            curtain_count,
+            kind,
+            frames,
+            settings,
+            overwrite=bool(data["overwrite"]),
+            favorite_addresses=favorite_addresses,
+        )
+
     hass.services.async_register(
         DOMAIN, SERVICE_ENTER_DRAW_MODE, handle_enter_draw_mode, schema=ADDRESS_SCHEMA
     )
@@ -323,6 +612,12 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     )
     hass.services.async_register(
         DOMAIN, SERVICE_REFRESH_STATUS, handle_refresh_status, schema=ADDRESS_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_UPLOAD_IMAGE, handle_upload_image, schema=UPLOAD_IMAGE_SCHEMA
+    )
+    hass.services.async_register(
+        DOMAIN, SERVICE_SAVE_IMAGE_PRESET, handle_save_image_preset, schema=SAVE_IMAGE_PRESET_SCHEMA
     )
 
     hass.services.async_register(
