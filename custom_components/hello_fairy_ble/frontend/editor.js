@@ -1,9 +1,9 @@
-/** Hello Fairy Curtain Studio — bundled integration editor v2.1.0.
+/** Hello Fairy Curtain Studio — bundled integration editor v2.2.0.
  * Generated with aurora@aurora-smart-home (ha-integration-dev skill)
  * https://github.com/tonylofgren/aurora-smart-home
  */
-import { PATTERNS, makePattern } from "./patterns.js?v=2.1.0";
-import { transformCurtain } from "./orientation.js?v=2.1.0";
+import { PATTERNS, makePattern } from "./patterns.js?v=2.2.0";
+import { transformCurtain } from "./orientation.js?v=2.2.0";
 import {
   PALETTES,
   checkedRegion,
@@ -12,10 +12,10 @@ import {
   recolor,
   renderText,
   transformRegion,
-} from "./design-tools.js?v=2.1.0";
-import { estimateMovement } from "./movement-preview.js?v=2.1.0";
-import { decodeGifFrames } from "./gif-decoder.js?v=2.1.0";
-const VERSION = "2.1.0";
+} from "./design-tools.js?v=2.2.0";
+import { estimateMovement } from "./movement-preview.js?v=2.2.0";
+import { decodeGifFrames } from "./gif-decoder.js?v=2.2.0";
+const VERSION = "2.2.0";
 const OFF = 254;
 const BAYER2 = [
   [0.0, 0.5],
@@ -229,7 +229,7 @@ const CSS = `
   @container(max-width:380px){.panel{grid-template-columns:1fr}.badge{display:none}}
   .design-tools{grid-column:1/-1;border-top:1px solid var(--edge);padding-top:14px}.design-tools select{width:100%}.design-tools input[type=range]{display:block;width:100%;min-height:44px;margin:0 0 8px}.design-tools output{float:right;color:var(--muted)}.tools button[aria-pressed=true],.frame-tabs button[aria-pressed=true]{border:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--surface))}.frame-tabs{display:flex;gap:8px;margin:12px 0}.frame-tabs button{flex:1;display:grid;justify-items:center;gap:6px}.mini{display:block;width:64px;height:48px;min-width:0!important;max-width:100%;object-fit:contain;border-radius:3px;image-rendering:pixelated;touch-action:auto}.pattern-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0}.pattern-grid button{display:grid;justify-items:center;gap:6px;padding:8px;font-size:12px}.pattern-grid .mini{width:48px;height:48px}@container(max-width:650px){.pattern-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
   .creative .coords{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.creative input:not([type=checkbox]),.creative textarea,.creative select{max-width:100%;width:100%;min-height:44px;padding:8px;border:1px solid var(--edge);border-radius:8px;background:var(--surface)}.creative textarea{resize:vertical}.creative .check{display:flex;align-items:center;gap:8px;min-height:44px}.creative label{font-size:12px}.creative .coords label{min-width:0}.creative h3{font-size:13px;margin:12px 0 6px}
-  .img-adjust{margin-top:10px;padding:10px;border:1px solid var(--edge);border-radius:10px;background:color-mix(in srgb,var(--accent) 3%,var(--surface))}.img-adjust label{display:block;font-size:12px;margin-top:8px}.img-adjust label:first-child{margin-top:0}.img-adjust select,.img-adjust input[type=range]{display:block;width:100%;max-width:100%;min-width:0;min-height:36px;margin-top:4px}.img-adjust output{float:right;color:var(--muted)}.img-adjust .check{display:flex;align-items:center;gap:8px;min-height:36px;margin-top:6px}.img-adjust .gif-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.img-adjust .gif-row label{margin-top:0;min-width:0}.img-adjust .reset-btn{width:100%;margin-top:10px;min-height:36px;font-size:12px}
+  .img-adjust{margin-top:10px;padding:10px;border:1px solid var(--edge);border-radius:10px;background:color-mix(in srgb,var(--accent) 3%,var(--surface))}.img-adjust [hidden]{display:none!important}.img-adjust label{display:block;font-size:12px;margin-top:8px}.img-adjust label:first-child{margin-top:0}.img-adjust select,.img-adjust input[type=range]{display:block;width:100%;max-width:100%;min-width:0;min-height:36px;margin-top:4px}.img-adjust output{float:right;color:var(--muted)}.img-adjust .check{display:flex;align-items:center;gap:8px;min-height:36px;margin-top:6px}.img-adjust .gif-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.img-adjust .gif-row label{margin-top:0;min-width:0}.img-adjust .reset-btn{width:100%;margin-top:10px;min-height:36px;font-size:12px}
   @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
   .preview .canvas-note p{color:#b8c6d8}.preview .tools button{background:#20324b;border-color:#72849d;color:#f1f5fb}.preview .tools button:disabled{background:#18283e;color:#a8b5c8;opacity:.65}
 `;
